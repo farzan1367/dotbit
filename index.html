@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>نقطه و خط</title>
+<style>
+body{font-family:system-ui,Tahoma,sans-serif;margin:0;padding:12px;background:#f5f5f5;color:#222;text-align:center}
+button{font:inherit;padding:12px 18px;margin:5px;border:0;border-radius:10px;background:#2196f3;color:#fff}
+button.alt{background:#607d8b}
+textarea{width:92%;height:90px;direction:ltr;font-size:12px;margin:6px 0}
+#status{font-size:18px;margin:10px 0;min-height:48px;white-space:pre-line}
+canvas{background:#fff;border-radius:12px;max-width:100%;touch-action:manipulation}
+.hide{display:none}
+small{color:#666;display:block;margin:6px 10px}
+</style>
+</head>
+<body>
+<h2>نقطه و خط</h2>
+<div id="status">یک حالت بازی را انتخاب کنید</div>
+
+<div id="menu">
+  <button onclick="startLocal()">دو نفره روی همین گوشی</button><br>
+  <button onclick="startHost()">میزبان شو (دو گوشی)</button>
+  <button onclick="startGuest()">مهمان شو (دو گوشی)</button>
+  <small>برای بازی دو گوشی، هر دو گوشی باید به یک شبکه وصل باشند (مثلاً یک گوشی هات‌اسپات بزند و دیگری وصل شود). بعد از اتصال، بازی اینترنت لازم ندارد.</small>
+</div>
+
+<div id="connect" class="hide">
+  <div id="step"></div>
+  <textarea id="mine" readonly placeholder="کد شما اینجا ساخته می‌شود"></textarea><br>
+  <button class="alt" onclick="copyMine()">کپی کد من</button>
+  <div id="otherBox">
+    <textarea id="other" placeholder="کد طرف مقابل را اینجا بچسبانید"></textarea><br>
+    <button id="goBtn" onclick="applyOther()">ادامه</button>
+  </div>
+</div>
+
+<canvas id="cv" width="400" height="400" class="hide"></canvas>
+<div id="gameBtns" class="hide">
+  <button onclick="restart(true)">بازی دوباره</button>
+  <button class="alt" onclick="location.reload()">منوی اصلی</button>
+</div>
+
+<script>
+const ROWS=5, COLS=5, COL=['#2196f3','#f44336'];
+let G, mode=null, myIdx=0, pc=null, dc=null, connected=false;
+const $=id=>document.getElementById(id), cv=$('cv'), ctx=cv.getContext('2d');
+
+/* ---------- منطق بازی ---------- */
+function newGame(){
+  G={h:Array.from({length:ROWS+1},()=>Array(COLS).fill(-1)),
+     v:Array.from({length:ROWS},()=>Array(COLS+1).fill(-1)),
+     box:Array.from({length:ROWS},()=>Array(COLS).fill(-1)),
+     score:[0,0], turn:0};
+}
+const finished=()=>G.score[0]+G.score[1]===ROWS*COLS;
+function play(horiz,r,c){
+  if(finished()) return false;
+  const L=horiz?G.h:G.v; if(L[r][c]!==-1) return false;
+  const p=G.turn; L[r][c]=p; let got=0;
+  const chk=(br,bc)=>{
+    if(br>=0&&br<ROWS&&bc>=0&&bc<COLS&&G.box[br][bc]===-1&&
+       G.h[br][bc]!==-1&&G.h[br+1][bc]!==-1&&G.v[br][bc]!==-1&&G.v[br][bc+1]!==-1){
+      G.box[br][bc]=p; G.score[p]++; got++; }
+  };
+  if(horiz){chk(r-1,c);chk(r,c);} else {chk(r,c-1);chk(r,c);}
+  if(!got) G.turn=1-G.turn;
+  return true;
+}
+
+/* ---------- رسم ---------- */
+const M=30; let cell=(cv.width-2*M)/COLS;
+function draw(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const o=G.box[r][c]; if(o<0) continue;
+    ctx.globalAlpha=.25; ctx.fillStyle=COL[o];
+    ctx.fillRect(M+c*cell+4,M+r*cell+4,cell-8,cell-8); ctx.globalAlpha=1;
+    ctx.fillStyle=COL[o]; ctx.font='bold 28px sans-serif'; ctx.textAlign='center';
+    ctx.fillText(o?'B':'A',M+(c+.5)*cell,M+(r+.5)*cell+10);
+  }
+  ctx.lineWidth=8; ctx.lineCap='round';
+  for(let r=0;r<=ROWS;r++)for(let c=0;c<COLS;c++){
+    ctx.strokeStyle=G.h[r][c]<0?'#ddd':COL[G.h[r][c]];
+    ctx.beginPath();ctx.moveTo(M+c*cell,M+r*cell);ctx.lineTo(M+(c+1)*cell,M+r*cell);ctx.stroke();
+  }
+  for(let r=0;r<ROWS;r++)for(let c=0;c<=COLS;c++){
+    ctx.strokeStyle=G.v[r][c]<0?'#ddd':COL[G.v[r][c]];
+    ctx.beginPath();ctx.moveTo(M+c*cell,M+r*cell);ctx.lineTo(M+c*cell,M+(r+1)*cell);ctx.stroke();
+  }
+  ctx.fillStyle='#444';
+  for(let r=0;r<=ROWS;r++)for(let c=0;c<=COLS;c++){
+    ctx.beginPath();ctx.arc(M+c*cell,M+r*cell,7,0,7);ctx.fill();
+  }
+  updateStatus();
+}
+function updateStatus(){
+  const s=`A: ${G.score[0]}    B: ${G.score[1]}`;
+  if(finished()){
+    const w=G.score[0]>G.score[1]?0:G.score[1]>G.score[0]?1:-1;
+    $('status').textContent=s+'\n'+(w<0?'مساوی شد!':
+      mode==='local'?`بازیکن ${w?'B':'A'} برنده شد! 🎉`:(w===myIdx?'شما برنده شدید! 🎉':'حریف برنده شد'));
+  } else if(mode==='local'){
+    $('status').textContent=`نوبت بازیکن ${G.turn?'B (قرمز)':'A (آبی)'}\n`+s;
+  } else {
+    $('status').textContent=(G.turn===myIdx?'نوبت شماست':'نوبت حریف')+` (شما ${myIdx?'B':'A'})\n`+s;
+  }
+}
+
+/* ---------- لمس ---------- */
+cv.addEventListener('pointerup',e=>{
+  const b=cv.getBoundingClientRect(), k=cv.width/b.width;
+  const x=(e.clientX-b.left)*k-M, y=(e.clientY-b.top)*k-M;
+  let best=cell*.35, res=null;
+  const hr=Math.round(y/cell), hc=Math.floor(x/cell);
+  if(hr>=0&&hr<=ROWS&&hc>=0&&hc<COLS){const d=Math.abs(y-hr*cell); if(d<best){best=d;res=[true,hr,hc];}}
+  const vr=Math.floor(y/cell), vc=Math.round(x/cell);
+  if(vr>=0&&vr<ROWS&&vc>=0&&vc<=COLS){const d=Math.abs(x-vc*cell); if(d<best){res=[false,vr,vc];}}
+  if(!res) return;
+  if(mode!=='local'&&(!connected||G.turn!==myIdx)) return;
+  if(play(...res)){
+    if(mode!=='local') dc.send(JSON.stringify({t:'L',a:res}));
+    draw();
+  }
+});
+
+function showGame(){
+  ['menu','connect'].forEach(i=>$(i).classList.add('hide'));
+  cv.classList.remove('hide'); $('gameBtns').classList.remove('hide');
+  newGame(); draw();
+}
+function restart(send){
+  newGame(); draw();
+  if(send&&mode!=='local'&&connected) dc.send(JSON.stringify({t:'R'}));
+}
+function startLocal(){ mode='local'; showGame(); }
+
+/* ---------- اتصال دو گوشی (WebRTC با کپی کد) ---------- */
+function makePC(){
+  pc=new RTCPeerConnection({iceServers:[]});   // بدون سرور اینترنتی؛ فقط شبکه محلی
+  pc.onconnectionstatechange=()=>{
+    if(['failed','disconnected','closed'].includes(pc.connectionState)&&connected){
+      connected=false; $('status').textContent='ارتباط قطع شد';
+    }
+  };
+}
+function setupChannel(ch){
+  dc=ch;
+  dc.onopen=()=>{connected=true; showGame();};
+  dc.onmessage=e=>{
+    const m=JSON.parse(e.data);
+    if(m.t==='L'&&G.turn!==myIdx){play(...m.a);draw();}
+    if(m.t==='R'){newGame();draw();}
+  };
+}
+const gathered=()=>new Promise(res=>{
+  if(pc.iceGatheringState==='complete') return res();
+  pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete')res();};
+  setTimeout(res,4000);
+});
+const enc=d=>btoa(JSON.stringify(d)), dec=s=>JSON.parse(atob(s.trim()));
+function openConnect(){ $('menu').classList.add('hide'); $('connect').classList.remove('hide'); }
+function copyMine(){ $('mine').select(); document.execCommand('copy'); }
+
+async function startHost(){
+  mode='host'; myIdx=0; openConnect(); makePC();
+  setupChannel(pc.createDataChannel('game'));
+  $('step').innerHTML='<b>مرحله ۱:</b> کد زیر را کپی کنید و برای دوستتان بفرستید.<br><b>مرحله ۲:</b> کدی که او برمی‌گرداند را پایین بچسبانید و «ادامه» را بزنید.';
+  $('status').textContent='در حال ساخت کد...';
+  await pc.setLocalDescription(await pc.createOffer()); await gathered();
+  $('mine').value=enc(pc.localDescription); $('status').textContent='میزبان';
+  $('goBtn').onclick=async()=>{
+    try{ await pc.setRemoteDescription(dec($('other').value)); $('status').textContent='در حال اتصال...'; }
+    catch(e){ $('status').textContent='کد نامعتبر است'; }
+  };
+}
+async function startGuest(){
+  mode='guest'; myIdx=1; openConnect(); makePC();
+  pc.ondatachannel=e=>setupChannel(e.channel);
+  $('step').innerHTML='<b>مرحله ۱:</b> کد میزبان را پایین بچسبانید و «ادامه» را بزنید.<br><b>مرحله ۲:</b> کدی که ساخته می‌شود را کپی کنید و برای میزبان بفرستید.';
+  $('status').textContent='مهمان';
+  $('goBtn').onclick=async()=>{
+    try{
+      await pc.setRemoteDescription(dec($('other').value));
+      await pc.setLocalDescription(await pc.createAnswer()); await gathered();
+      $('mine').value=enc(pc.localDescription);
+      $('status').textContent='این کد را برای میزبان بفرستید و منتظر اتصال بمانید...';
+    }catch(e){ $('status').textContent='کد نامعتبر است'; }
+  };
+}
+</script>
+</body>
+</html>
